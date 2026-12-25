@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::io::Read;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{mpsc, Mutex};
@@ -7,8 +9,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(80);
-const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(2);
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(10);
 const DEFAULT_OUTPUT_CAP: usize = 16 * 1024;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProcessOutput {
@@ -76,8 +80,13 @@ fn run_with_timeout(
     let mut command = Command::new(program);
     command
         .args(arguments)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
+    // `hintshell-core` runs detached from any console on Windows, so spawning console
+    // utilities like `git` without `CREATE_NO_WINDOW` flashes a new console window.
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
@@ -154,5 +163,65 @@ mod tests {
             100,
         );
         assert_eq!(output, ProcessOutput::default());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn detached_parent_does_not_create_console_window_for_child() {
+        const DETACHED_PROCESS: u32 = 0x00000008;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        }
+
+        match std::env::var("HINTSHELL_TEST_DETACHED_ROLE").as_deref() {
+            Ok("probe") => {
+                let has_console = unsafe { !GetConsoleWindow().is_null() };
+                println!("HINTSHELL_CONSOLE_PROBE={}", usize::from(has_console));
+                return;
+            }
+            Ok("runner") => {
+                let exe = std::env::current_exe().unwrap();
+                std::env::set_var("HINTSHELL_TEST_DETACHED_ROLE", "probe");
+                let output = run_with_timeout(
+                    None,
+                    &exe.to_string_lossy(),
+                    &[
+                        "--exact",
+                        "engine::context::process::tests::detached_parent_does_not_create_console_window_for_child",
+                        "--nocapture",
+                    ],
+                    Duration::from_secs(5),
+                    16 * 1024,
+                );
+                assert!(
+                    output.stdout.contains("HINTSHELL_CONSOLE_PROBE=0"),
+                    "expected child process spawned by detached parent to have no console window, got stdout: {:?}",
+                    output.stdout
+                );
+                return;
+            }
+            _ => {}
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        let output = Command::new(exe)
+            .args([
+                "--exact",
+                "engine::context::process::tests::detached_parent_does_not_create_console_window_for_child",
+                "--nocapture",
+            ])
+            .env("HINTSHELL_TEST_DETACHED_ROLE", "runner")
+            .creation_flags(DETACHED_PROCESS)
+            .output()
+            .unwrap();
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "detached runner failed.\nstdout: {stdout}\nstderr: {stderr}"
+        );
     }
 }

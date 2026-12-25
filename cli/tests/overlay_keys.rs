@@ -221,10 +221,10 @@ fn ensure_daemon() {
     daemon
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    // DETACHED_PROCESS, the same flag `hs start` uses: without it the daemon inherits the
+    // CREATE_NO_WINDOW, the same flag `hs start` uses: without it the daemon inherits the
     // output handle cargo test is reading, so the pipe never closes and the whole test run
-    // blocks after the tests themselves have passed.
-    daemon.creation_flags(0x00000008);
+    // blocks after the tests themselves have passed, and child tools flash a console window.
+    daemon.creation_flags(0x08000000);
     daemon
         .spawn()
         .unwrap_or_else(|error| panic!("cannot start {}: {error}", core.display()));

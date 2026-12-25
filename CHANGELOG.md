@@ -2,6 +2,13 @@
 
 All notable changes to HintShell will be documented in this file.
 
+## [0.4.2] - 2026-12-25
+
+### Improvements & Bug Fixes
+- **No console window flashes on Windows**: `ProcessRunner` in `hintshell-core` now spawns child tools (`git`, `docker`, `zoxide`) with `CREATE_NO_WINDOW` (`0x08000000`) and `stdin(Stdio::null())`, preventing hidden/blank terminal windows from flashing while typing suggestions in Git Bash.
+- **Daemon & helper process launch hygiene**: `hs start`, `hs status`, `hs stop`, `hs uninstall`, and `overlay_keys` use `CREATE_NO_WINDOW` for background/helper processes on Windows instead of `DETACHED_PROCESS` or default console inheritance.
+- **Reduced subprocess churn**: increased `ProcessRunner` cache TTL from `2s` to `10s` for dynamic context candidates.
+
 ## [0.4.1] - 2026-11-25
 
 ### Improvements & Bug Fixes

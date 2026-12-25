@@ -21,6 +21,9 @@ use tokio::net::UnixStream;
 #[cfg(windows)]
 const PIPE_NAME: &str = r"\\.\pipe\hintshell";
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 #[cfg(unix)]
 const SOCKET_PATH: &str = "/tmp/hintshell.sock";
 
@@ -653,7 +656,7 @@ fn start_daemon() {
     cmd.stderr(std::process::Stdio::null());
 
     #[cfg(windows)]
-    cmd.creation_flags(0x00000008); // DETACHED_PROCESS
+    cmd.creation_flags(CREATE_NO_WINDOW);
 
     match cmd.spawn() {
         Ok(child) => {
@@ -747,6 +750,7 @@ fn count_daemon_processes() -> usize {
                 "-Command",
                 "(Get-Process -Name 'hintshell-core' -ErrorAction SilentlyContinue | Measure-Object).Count",
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output();
         if let Ok(o) = ps {
             if let Ok(s) = String::from_utf8(o.stdout) {
@@ -757,6 +761,7 @@ fn count_daemon_processes() -> usize {
         }
         let output = Command::new("tasklist")
             .args(["/FI", "IMAGENAME eq hintshell-core.exe", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output();
         match output {
             Ok(o) => {
@@ -795,6 +800,7 @@ fn kill_orphan_daemons() -> usize {
             .args(["/F", "/IM", "hintshell-core.exe"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         // Fallback if taskkill is blocked/partial
         let _ = Command::new("powershell")
@@ -805,6 +811,7 @@ fn kill_orphan_daemons() -> usize {
             ])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
     #[cfg(not(windows))]

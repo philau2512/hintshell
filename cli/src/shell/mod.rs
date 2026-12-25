@@ -562,6 +562,9 @@ pub fn uninstall_assets() -> Result<(), String> {
         if let Err(_e) = fs::remove_dir_all(&bin_dir) {
             #[cfg(windows)]
             {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+
                 // Self-deleting trick on Windows
                 let path_str = bin_dir.to_string_lossy().to_string();
                 let cmd_str = format!("ping 127.0.0.1 -n 2 > nul & rmdir /s /q \"{}\"", path_str);
@@ -569,6 +572,7 @@ pub fn uninstall_assets() -> Result<(), String> {
                 let _ = std::process::Command::new("cmd")
                     .arg("/c")
                     .arg(&cmd_str)
+                    .creation_flags(CREATE_NO_WINDOW)
                     .spawn();
 
                 println!("⏳ Scheduled binary removal after termination...");
