@@ -92,6 +92,7 @@ function downloadFile(url, dest, options = {}) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let activeRequest;
+    let activeResponse;
     let activeFile;
     let timeout;
 
@@ -100,16 +101,29 @@ function downloadFile(url, dest, options = {}) {
       settled = true;
       clearTimeout(timeout);
       activeRequest?.destroy();
-      activeFile?.destroy();
-      if (error) {
-        try {
-          fs.unlinkSync(dest);
-        } catch (_) {
-          /* no partial archive */
+      activeResponse?.unpipe(activeFile);
+
+      const finalize = () => {
+        if (error) {
+          try {
+            fs.rmSync(dest, { force: true });
+          } catch (_) {
+            /* no partial archive */
+          }
+          reject(error);
+        } else {
+          resolve();
         }
-        reject(error);
+      };
+
+      // Wait for WriteStream to finish any in-flight open/write and close its fd
+      // before unlinking `dest`, otherwise an async `open` can create it after reject.
+      if (error && activeFile && !activeFile.closed) {
+        activeFile.once("close", finalize);
+        activeFile.destroy();
       } else {
-        resolve();
+        activeFile?.destroy();
+        finalize();
       }
     };
 
@@ -133,6 +147,7 @@ function downloadFile(url, dest, options = {}) {
           return;
         }
 
+        activeResponse = res;
         const totalBytes = Number(res.headers["content-length"] || 0);
         let downloadedBytes = 0;
         let lastReportedBytes = 0;

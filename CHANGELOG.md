@@ -2,6 +2,13 @@
 
 All notable changes to HintShell will be documented in this file.
 
+## [0.4.3] - 2026-12-25
+
+### Improvements & Bug Fixes
+- **Avoid `npm postinstall` hang on Windows**: `runInit` in `scripts/npm-install.js` now isolates `hintshell init` stdio (`["ignore", "pipe", "pipe"]`) and destroys pipe ends on exit, while `start_daemon` and Windows `uninstall_assets` clear `HANDLE_FLAG_INHERIT` on parent stdio around `spawn()`.
+- **Deterministic partial-download cleanup**: `downloadFile` now waits for the `WriteStream` to close before unlinking `dest`, fixing a POSIX race where an in-flight `fs.open` recreated a truncated file after rejection.
+- **Release CI macOS runner**: route `x86_64-apple-darwin` to `macos-15-intel` to reduce contention on the `macos-latest` arm64 runner pool.
+
 ## [0.4.2] - 2026-12-25
 
 ### Improvements & Bug Fixes
