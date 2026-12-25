@@ -2,6 +2,11 @@
 
 All notable changes to HintShell will be documented in this file.
 
+## [0.4.4] - 2026-12-25
+
+### Improvements & Bug Fixes
+- **Release CI macOS arm64 cross-compile**: build `aarch64-apple-darwin` on `macos-15-intel` so releases no longer stall waiting for congested `macos-latest` arm64 runners.
+
 ## [0.4.3] - 2026-12-25
 
 ### Improvements & Bug Fixes
