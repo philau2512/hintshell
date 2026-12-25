@@ -651,14 +651,27 @@ fn start_daemon() {
 
     let mut cmd = Command::new(&exe_path);
 
-    // Redirect stdout/stderr to null so daemon logs don't pollute the terminal
+    // Redirect all standard streams to null so daemon logs don't pollute the terminal
+    // and inherited parent pipes (e.g. npm postinstall) never stay open after CLI exits.
+    cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::null());
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    match cmd.spawn() {
+    let spawn_result = {
+        #[cfg(windows)]
+        {
+            shell::spawn_without_inheriting_parent_stdio(&mut cmd)
+        }
+        #[cfg(not(windows))]
+        {
+            cmd.spawn()
+        }
+    };
+
+    match spawn_result {
         Ok(child) => {
             println!("   Spawned PID {}", child.id());
             // 3) Wait until IPC answers

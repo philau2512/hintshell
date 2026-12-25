@@ -12,6 +12,7 @@ const {
   extractArchive,
   installRemedies,
   missingRequiredFiles,
+  runInit,
   sizeMismatchError,
   summarizeError,
   systemTarPath,
@@ -365,4 +366,54 @@ test("does not blame the Archive module for a corrupt asset", () => {
   assert.doesNotMatch(remedy, /Archive module/);
   assert.doesNotMatch(remedy, /taskkill/);
   assert.match(remedy, /Manual download/);
+});
+
+test("runInit closes parent pipes promptly even if a child leaves a background process open", async () => {
+  const { spawn } = require("node:child_process");
+  const installerPath = path.join(__dirname, "npm-install.js");
+
+  // Simulate npm running postinstall with piped stdio while `hintshell init` spawns a
+  // long-lived background process that inherits its own stdio handles.
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      [
+        `const { runInit } = require(${JSON.stringify(installerPath)});`,
+        "const grandchildScript = `",
+        "  const { spawn } = require('child_process');",
+        "  const bg = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'inherit', detached: true, windowsHide: true });",
+        "  bg.unref();",
+        "  console.log('BG_PID=' + bg.pid);",
+        "`;",
+        "runInit(process.cwd(), { executable: process.execPath, args: ['-e', grandchildScript] });",
+      ].join("\n"),
+    ],
+    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true }
+  );
+
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+
+  const closed = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 3_000);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code });
+    });
+  });
+
+  const match = output.match(/BG_PID=(\d+)/);
+  if (match) {
+    try {
+      process.kill(Number(match[1]));
+    } catch (_) {
+      /* already exited */
+    }
+  }
+
+  assert.notEqual(closed, false, "outer piped installer hung waiting for background grandchild stdio");
+  assert.equal(closed.code, 0);
 });

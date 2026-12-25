@@ -549,6 +549,55 @@ fn uninstall_macos_bash_login_source() -> Result<(), String> {
     fs::write(profile, updated).map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
+pub fn spawn_without_inheriting_parent_stdio(
+    cmd: &mut std::process::Command,
+) -> std::io::Result<std::process::Child> {
+    use std::ffi::c_void;
+
+    const STD_INPUT_HANDLE: u32 = (-10i32) as u32;
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+    const INVALID_HANDLE_VALUE: *mut c_void = (!0usize) as *mut c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
+        fn GetHandleInformation(h_object: *mut c_void, lpdw_flags: *mut u32) -> i32;
+        fn SetHandleInformation(h_object: *mut c_void, dw_mask: u32, dw_flags: u32) -> i32;
+    }
+
+    // Rust stdlib calls CreateProcessW with bInheritHandles = TRUE when stdio is redirected,
+    // which duplicates any inheritable parent pipe (e.g. npm postinstall) into background
+    // children. Temporarily clear HANDLE_FLAG_INHERIT on the CLI's own stdio around spawn().
+    let mut saved = Vec::with_capacity(3);
+    for std_id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        unsafe {
+            let handle = GetStdHandle(std_id);
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                let mut flags = 0u32;
+                if GetHandleInformation(handle, &mut flags) != 0
+                    && (flags & HANDLE_FLAG_INHERIT) != 0
+                {
+                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+                    saved.push((handle, flags));
+                }
+            }
+        }
+    }
+
+    let result = cmd.spawn();
+
+    for (handle, flags) in saved {
+        unsafe {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flags & HANDLE_FLAG_INHERIT);
+        }
+    }
+
+    result
+}
+
 pub fn uninstall_assets() -> Result<(), String> {
     let home = hintshell_home();
     let bin_dir = home.join("bin");
@@ -569,11 +618,14 @@ pub fn uninstall_assets() -> Result<(), String> {
                 let path_str = bin_dir.to_string_lossy().to_string();
                 let cmd_str = format!("ping 127.0.0.1 -n 2 > nul & rmdir /s /q \"{}\"", path_str);
 
-                let _ = std::process::Command::new("cmd")
-                    .arg("/c")
+                let mut cmd = std::process::Command::new("cmd");
+                cmd.arg("/c")
                     .arg(&cmd_str)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn();
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW);
+                let _ = spawn_without_inheriting_parent_stdio(&mut cmd);
 
                 println!("⏳ Scheduled binary removal after termination...");
             }

@@ -16,13 +16,14 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { fileURLToPath } = require("url");
-const { execFileSync, spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const os = require("os");
 const { stopRunningDaemon, waitForDaemonExit } = require("./npm-stop");
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_REDIRECTS = 5;
 const EXTRACT_TIMEOUT_MS = 120_000;
+const INIT_TIMEOUT_MS = 30_000;
 const LOCK_WAIT_MS = 8_000;
 
 const REPO = "philau2512/hintshell";
@@ -120,7 +121,7 @@ function downloadFile(url, dest, options = {}) {
 
       console.log(`   Fetching release asset${redirects ? ` (redirect ${redirects})` : ""}...`);
       const transport = new URL(nextUrl).protocol === "http:" ? http : https;
-      activeRequest = transport.get(nextUrl, (res) => {
+      activeRequest = transport.get(nextUrl, { agent: false }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
           follow(new URL(res.headers.location, nextUrl).toString(), redirects + 1);
@@ -384,19 +385,57 @@ function binName(base) {
   return IS_WIN ? `${base}.exe` : base;
 }
 
-function runInit(vendorDir) {
-  const cli = path.join(vendorDir, binName("hintshell"));
+function runInit(vendorDir, { timeoutMs = INIT_TIMEOUT_MS, executable, args = ["init"] } = {}) {
+  const cli = executable || path.join(vendorDir, binName("hintshell"));
   if (!fs.existsSync(cli)) {
     console.log("⚠️  vendor CLI missing; skip auto-init. Run: hintshell init");
-    return;
+    return Promise.resolve();
   }
   console.log("📦 Running hintshell init (copy into ~/.hintshell + hooks)...");
-  try {
-    execFileSync(cli, ["init"], { stdio: "inherit", windowsHide: true });
-  } catch (err) {
-    console.error("⚠️  hintshell init failed. Run manually: hintshell init");
-    if (err && err.message) console.error(`   ${err.message}`);
-  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const child = spawn(cli, args, {
+      // Never pass npm's stdio handles to `hintshell init`: on Windows a spawned
+      // `hintshell-core` daemon can inherit them and keep npm waiting forever for EOF.
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+
+    child.stdout?.on("data", (chunk) => process.stdout.write(chunk));
+    child.stderr?.on("data", (chunk) => process.stderr.write(chunk));
+
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      if (err) {
+        console.error("⚠️  hintshell init failed. Run manually: hintshell init");
+        if (err.message) console.error(`   ${err.message}`);
+      }
+      resolve();
+    };
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch (_) {
+        /* ignore */
+      }
+      finish(new Error(`hintshell init timed out after ${timeoutMs / 1000}s`));
+    }, timeoutMs);
+
+    child.on("error", finish);
+    child.on("exit", (code, signal) => {
+      if (code === 0) {
+        finish(null);
+      } else {
+        finish(new Error(signal ? `killed by ${signal}` : `exit code ${code}`));
+      }
+    });
+  });
 }
 
 function stopDaemonAndReleaseLocks(reason) {
@@ -482,7 +521,7 @@ async function main() {
     // Skip when HINTSHELL_SKIP_INIT=1 (CI / packaging)
     if (process.env.HINTSHELL_SKIP_INIT !== "1") {
       stopDaemonAndReleaseLocks("before hintshell init");
-      runInit(installDir);
+      await runInit(installDir);
     } else {
       console.log(`   HINTSHELL_SKIP_INIT=1 — skipped auto init.`);
       console.log(`   Run 'hintshell init' to configure your shell.`);
@@ -512,4 +551,5 @@ module.exports = {
   systemTarPath,
   missingRequiredFiles,
   installRemedies,
+  runInit,
 };
